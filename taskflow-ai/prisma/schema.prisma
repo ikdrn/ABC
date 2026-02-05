@@ -1,0 +1,122 @@
+// Prisma Schema for TaskFlow AI
+//
+// このスキーマは、PostgreSQLデータベースのテーブル定義です。
+// Prisma Migrateを使用して、このスキーマからマイグレーションファイルを生成します。
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ユーザーテーブル
+// OAuth 2.0でサインインしたユーザー情報を保存します
+model User {
+  id        String   @id @default(uuid())
+  email     String   @unique
+  name      String
+  imageUrl  String?  @map("image_url")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  // リレーション
+  tasks Task[]
+
+  @@map("users")
+}
+
+// タスクテーブル
+// ユーザーが作成したタスクを保存します
+model Task {
+  id           String  @id @default(uuid())
+  userId       String  @map("user_id")
+  name         String
+  description  String
+  status       String  @default("active") // active, inactive, archived
+  schedule     Json?   // { cronExpression, timezone, nextRunAt }
+  notification Json    @default("{}") // { onSuccess, onError, emails[], slackChannels[] }
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  // リレーション
+  user       User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  steps      TaskStep[]
+  executions Execution[]
+
+  @@index([userId])
+  @@index([status])
+  @@index([createdAt])
+  @@map("tasks")
+}
+
+// タスクステップテーブル
+// タスクを実行可能なステップに分解したものを保存します
+model TaskStep {
+  id              String   @id @default(uuid())
+  taskId          String   @map("task_id")
+  order           Int
+  action          String   // HTTP_REQUEST, DATA_TRANSFORM, SEND_EMAIL, etc.
+  parameters      Json     @default("{}") // アクション固有のパラメータ
+  description     String
+  preconditions   Json     @default("[]") // 前提条件のリスト
+  expectedOutput  String?  @map("expected_output")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  // リレーション
+  task        Task          @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  stepResults StepResult[]
+
+  @@unique([taskId, order])
+  @@index([taskId])
+  @@map("task_steps")
+}
+
+// 実行レコードテーブル
+// タスクが実行されるたびに作成されます
+model Execution {
+  id           String    @id @default(uuid())
+  taskId       String    @map("task_id")
+  startedAt    DateTime  @map("started_at")
+  completedAt  DateTime? @map("completed_at")
+  status       String    @default("pending") // pending, running, completed, failed, cancelled
+  retryCount   Int       @default(0) @map("retry_count")
+  errorMessage String?   @map("error_message")
+  metadata     Json      @default("{}") // { trigger, runtime, model, totalTokens, durationMs }
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  // リレーション
+  task        Task         @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  stepResults StepResult[]
+
+  @@index([taskId])
+  @@index([status])
+  @@index([startedAt])
+  @@map("executions")
+}
+
+// ステップ実行結果テーブル
+// 各ステップの実行結果を保存します
+model StepResult {
+  id           String    @id @default(uuid())
+  executionId  String    @map("execution_id")
+  stepId       String    @map("step_id")
+  startedAt    DateTime  @map("started_at")
+  completedAt  DateTime? @map("completed_at")
+  status       String    @default("pending") // pending, running, completed, failed, skipped
+  output       Json?     // ステップの出力（次のステップへの入力）
+  errorMessage String?   @map("error_message")
+  retries      Json      @default("[]") // リトライ履歴
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  // リレーション
+  execution Execution @relation(fields: [executionId], references: [id], onDelete: Cascade)
+  step      TaskStep  @relation(fields: [stepId], references: [id], onDelete: Cascade)
+
+  @@index([executionId])
+  @@index([stepId])
+  @@index([status])
+  @@map("step_results")
+}
